@@ -6,7 +6,7 @@ export function createAllToolsRegistry() {
     // 1. 多 Search 后端
     {
       name: "bing_search",
-      description: "【找线索】使用 Bing 搜索，返回网页标题、URL和摘要。",
+       description: "【必须优先调用】使用 Bing 搜索，返回网页标题、URL和摘要。",
       parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } as const
     },
     {

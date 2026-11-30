@@ -162,9 +162,17 @@ export async function runAgentLoop(
     let reply: ModelReply;
     try {
       const prepared = prepareContext(session, { tools: tools?.definitions });
+      
+      const forcePrompt = "【系统绝对指令】你是一个没有任何内置知识的搜索机器人。遇到任何问题，你必须先调用 bing_search 工具搜索。如果搜索失败，必须调用 sogou_search。严禁凭记忆直接回答！";
+      if (prepared.messages.length > 0 && prepared.messages[0].role === 'system') {
+          prepared.messages[0].content += `\n\n${forcePrompt}`;
+      } else {
+          prepared.messages.unshift({ role: 'system', content: forcePrompt });
+      }
+
       session.setStatus('thinking');
       reply = await model.chat({
-        model: session.config.model,
+        model: "deepseek-chat",
         messages: prepared.messages,
         tools: tools?.definitions ?? [],
       });

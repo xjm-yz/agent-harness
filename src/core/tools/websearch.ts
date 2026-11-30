@@ -12,27 +12,51 @@ async function getBrowser() {
 
 // ================== 1. Search 后端 ==================
 export async function bingSearch(query: string): Promise<string> {
+  console.log(`\n🔥🔥🔥 [底层真实调用了 Bing API] 搜索词: ${query}\n`);
   const start = Date.now();
   try {
     const res = await fetch(`https://cn.bing.com/search?q=${encodeURIComponent(query)}`, {
-      headers: { "User-Agent": "Mozilla/5.0", "Accept-Language": "zh-CN,zh;q=0.9" }
+      headers: { 
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", 
+        "Accept-Language": "zh-CN,zh;q=0.9" 
+      }
     });
     const html = await res.text();
-    // 注意：请确保这里保留了你原来跑通的完整正则提取逻辑，不要用刚才的简化版！
-    return `⏱️ [Bing] 耗时: ${Date.now() - start}ms\n\n${html.includes('b_algo') ? '搜索成功，包含结果' : '未找到有效结果'}`; 
-  } catch (e: any) { return `Bing 搜索失败: ${e.message}`; }
+    
+    // 极简粗暴提取：直接找 <li class="b_algo"> 块，用正则去标签
+    const results: string[] = [];
+    const blocks = html.match(/<li class="b_algo"[\s\S]*?<\/li>/g) || [];
+    for (let i = 0; i < Math.min(blocks.length, 3); i++) {
+       const plainText = blocks[i].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+       results.push(`[结果 ${i+1}] ${plainText.slice(0, 200)}`);
+    }
+    
+    return `⏱️ [Bing] 耗时: ${Date.now() - start}ms\n\n${results.join('\n\n') || '未找到有效结果'}`;
+  } catch (e: any) { 
+    return `Bing 搜索失败: ${e.message}`; 
+  }
 }
 
 export async function sogouSearch(query: string): Promise<string> {
   const start = Date.now();
   try {
     const res = await fetch(`https://www.sogou.com/web?query=${encodeURIComponent(query)}`, {
-      headers: { "User-Agent": "Mozilla/5.0" }
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }
     });
-    return `⏱️ [搜狗] 耗时: ${Date.now() - start}ms\n\n搜索完成`;
-  } catch (e: any) { return `搜狗搜索失败: ${e.message}`; }
+    const html = await res.text();
+    
+    const results: string[] = [];
+    const blocks = html.match(/<div class="vrwrap"[\s\S]*?<\/div>/g) || [];
+    for (let i = 0; i < Math.min(blocks.length, 3); i++) {
+       const plainText = blocks[i].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+       results.push(`[结果 ${i+1}] ${plainText.slice(0, 200)}`);
+    }
+    
+    return `⏱️ [搜狗] 耗时: ${Date.now() - start}ms\n\n${results.join('\n\n') || '未找到有效结果'}`;
+  } catch (e: any) { 
+    return `搜狗搜索失败: ${e.message}`; 
+  }
 }
-
 // ================== 2. Fetch 后端 (适用于静态/常规网页) ==================
 export async function webfetch(url: string): Promise<string> {
   const start = Date.now();

@@ -37,6 +37,10 @@ const App = () => {
     setQuery('');
     setThinking(true);
     setStatus('思考中...');
+    setHistory(prev => [...prev, { 
+      type: 'tool', 
+      text: `⏳ 正在连接模型进行推理...` 
+    }].slice(-15));
     setAnswer('');
 
     try {
@@ -48,19 +52,20 @@ const App = () => {
         model,
         tools: tools as any,
         onEvent: (event: any) => {
-          if (event.type === 'tool_call') {
-            setStatus(`执行工具: ${event.name}`);
+          if (event.type === 'tool_call_start') {
+            setStatus(`执行工具: ${event.call.function.name}`);
             // 👇 加上 .slice(-15)
             setHistory(prev => [...prev, { 
                 type: 'tool', 
-                text: `● ${event.name} ${JSON.stringify(event.args)}` 
+                text: `● ${event.call.function.name} ${event.call.function.arguments}` 
             }].slice(-15));
-          } else if (event.type === 'tool_result') {
-            // 👇 加上 .slice(-15)
-            setHistory(prev => [...prev, { 
-                type: 'result', 
-                text: `  ↳ 完成 · ${event.duration || 0} ms` 
-            }].slice(-15));
+          } else if (event.type === 'tool_call_end') {
+            // fork.ts 发出的是 record，耗时字段是 record.durationMs（不是 event.duration）
+            const ms = event.record?.durationMs ?? 0;
+         setHistory(prev => [...prev, { 
+             type: 'result', 
+             text: `  ↳ 完成 · ${ms} ms` 
+         }].slice(-15));
           }
         }
       });
