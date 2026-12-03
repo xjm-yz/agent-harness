@@ -10,51 +10,158 @@ async function getBrowser() {
   return browserInstance;
 }
 
+/**
+ * 把用户的口语化长句洗成搜索引擎友好的关键词。
+ * 例：「帮我查一下最近有什么好用的开源大模型推理框架推荐」
+ *   -> 「开源大模型推理框架 推荐」
+ *
+ * 原因：搜索引擎对整句中文只做分词匹配，长句里的「帮我/查一下/最近有什么」这类
+ * 虚词会抢走权重，导致真正的主体词被弱化（实测会退化成只搜「帮」字）。
+ */
+const STOP_PHRASES = [
+  '帮我', '帮忙', '请问', '请帮', '我想', '我要', '想找', '帮忙找',
+  '查一下', '查询一下', '搜一下', '搜索一下', '找一下', '看一下',
+  '帮我查一下', '帮我搜一下', '帮我找一下', '帮我看看', '我想知道', '想了解',
+  '最近', '近期', '目前', '现在', '有什么', '有哪些', '什么样的',
+  '好用的', '比较好', '推荐一下', '推荐', '一下', '怎么样', '如何',
+];
+
+export function normalizeQuery(raw: string): string {
+  let q = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!q) return '';
+
+  // 按长度倒序替换，避免「帮我查一下」先被「帮我」吃掉半截
+  for (const phrase of [...STOP_PHRASES].sort((a, b) => b.length - a.length)) {
+    q = q.split(phrase).join(' ');
+  }
+
+  q = q
+    .replace(/[？?！!。，,、；;：:]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // 兜底：清完虚词什么都不剩就退回原句
+  return q || raw.trim();
+}
+
+function decodeEntities(str: string): string {
+  // 用转义字符书写实体，避免编辑器/格式化工具把 & 之类当成 HTML 改写掉
+  return str
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/\u0026amp;/g, '\u0026')
+    .replace(/\u0026quot;/g, '"')
+    .replace(/\u0026#39;/g, "'")
+    .replace(/\u0026lt;/g, '\u003c')
+    .replace(/\u0026gt;/g, '\u003e')
+    .replace(/\u0026nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+/**
+ * 解析 Bing RSS 结果（format=rss）。
+ * 相比抓 HTML 的 class="b_algo"，RSS 是稳定契约：有 title/link/description，
+ * 且对中文长尾查询的召回比网页版更稳定（网页版容易返回「帮」字词典页）。
+ */
+function parseBingRss(xml: string, limit: number): string[] {
+  const items = xml.match(/<item>[\s\S]*?<\/item>/g) || [];
+  const results: string[] = [];
+  for (const item of items) {
+    if (results.length >= limit) break;
+    const title = item.match(/<title>([\s\S]*?)<\/title>/)?.[1] ?? '';
+    const link = item.match(/<link>([\s\S]*?)<\/link>/)?.[1] ?? '';
+    const desc = item.match(/<description>([\s\S]*?)<\/description>/)?.[1] ?? '';
+    const cleanTitle = decodeEntities(title.replace(/<[^>]+>/g, ''));
+    if (!cleanTitle) continue;
+    results.push(
+      `[${results.length + 1}] ${cleanTitle}\nURL: ${decodeEntities(link)}\n摘要: ${decodeEntities(desc.replace(/<[^>]+>/g, '')).slice(0, 220) || '无摘要'}`,
+    );
+  }
+  return results;
+}
+
+/** 解析 Bing 网页版 HTML（作为 RSS 失败时的兜底） */
+function parseBingHtml(html: string, limit: number): string[] {
+  const blocks = html.match(/<li class="b_algo"[\s\S]*?<\/li>/g) || [];
+  const results: string[] = [];
+  for (const block of blocks) {
+    if (results.length >= limit) break;
+    const plain = decodeEntities(block.replace(/<[^>]+>/g, ' '));
+    if (!plain) continue;
+    results.push(`[${results.length + 1}] ${plain.slice(0, 240)}`);
+  }
+  return results;
+}
+
 // ================== 1. Search 后端 ==================
 export async function bingSearch(query: string): Promise<string> {
-  console.log(`\n🔥🔥🔥 [底层真实调用了 Bing API] 搜索词: ${query}\n`);
+  const q = normalizeQuery(query);
+  console.log(`\n🔥 [Bing] 原始: ${query}\n🔥 [Bing] 实际搜索: ${q}\n`);
   const start = Date.now();
+
   try {
-    const res = await fetch(`https://cn.bing.com/search?q=${encodeURIComponent(query)}`, {
-      headers: { 
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", 
-        "Accept-Language": "zh-CN,zh;q=0.9" 
+    // 1) 优先用 RSS：结构化、稳定、中文长尾召回更好
+    const rssRes = await fetch(
+      `https://www.bing.com/search?format=rss&mkt=zh-CN&setlang=zh-CN&q=${encodeURIComponent(q)}`,
+      { headers: { 'User-Agent': UA, 'Accept-Language': 'zh-CN,zh;q=0.9' } },
+    );
+    if (rssRes.ok) {
+      const results = parseBingRss(await rssRes.text(), 5);
+      if (results.length > 0) {
+        return `⏱️ [Bing] 耗时: ${Date.now() - start}ms | 查询词: ${q}\n\n${results.join('\n\n')}`;
       }
-    });
-    const html = await res.text();
-    
-    // 极简粗暴提取：直接找 <li class="b_algo"> 块，用正则去标签
-    const results: string[] = [];
-    const blocks = html.match(/<li class="b_algo"[\s\S]*?<\/li>/g) || [];
-    for (let i = 0; i < Math.min(blocks.length, 3); i++) {
-       const plainText = blocks[i].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-       results.push(`[结果 ${i+1}] ${plainText.slice(0, 200)}`);
     }
-    
-    return `⏱️ [Bing] 耗时: ${Date.now() - start}ms\n\n${results.join('\n\n') || '未找到有效结果'}`;
-  } catch (e: any) { 
-    return `Bing 搜索失败: ${e.message}`; 
+
+    // 2) 兜底：网页版 HTML
+    const htmlRes = await fetch(`https://cn.bing.com/search?q=${encodeURIComponent(q)}`, {
+      headers: { 'User-Agent': UA, 'Accept-Language': 'zh-CN,zh;q=0.9' },
+    });
+    const results = parseBingHtml(await htmlRes.text(), 5);
+    return `⏱️ [Bing] 耗时: ${Date.now() - start}ms | 查询词: ${q}\n\n${
+      results.join('\n\n') || '未找到有效搜索结果。'
+    }`;
+  } catch (e: any) {
+    return `Bing 搜索失败: ${e.message}`;
   }
 }
 
+/**
+ * 搜狗：先走 HTML，解析器同时兼容新旧两套 class。
+ * 注意：搜狗对无头抓取有较强风控，恒 0 结果属于常态，因此只作为 Bing 失败后的第二选择。
+ */
 export async function sogouSearch(query: string): Promise<string> {
+  const q = normalizeQuery(query);
   const start = Date.now();
   try {
-    const res = await fetch(`https://www.sogou.com/web?query=${encodeURIComponent(query)}`, {
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }
+    const res = await fetch(`https://www.sogou.com/web?query=${encodeURIComponent(q)}`, {
+      headers: {
+        'User-Agent': UA,
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+      },
     });
     const html = await res.text();
-    
+
     const results: string[] = [];
-    const blocks = html.match(/<div class="vrwrap"[\s\S]*?<\/div>/g) || [];
-    for (let i = 0; i < Math.min(blocks.length, 3); i++) {
-       const plainText = blocks[i].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-       results.push(`[结果 ${i+1}] ${plainText.slice(0, 200)}`);
+    // 新版搜狗用 vrwrap，旧版/不同场景用 rb / results
+    const blocks =
+      html.match(/<div[^>]*class="[^"]*vrwrap[^"]*"[\s\S]*?<\/div>\s*<\/div>/g) ||
+      html.match(/<div[^>]*class="[^"]*results[^"]*"[\s\S]*?<\/div>\s*<\/div>/g) ||
+      [];
+
+    for (const block of blocks) {
+      if (results.length >= 3) break;
+      const text = decodeEntities(block.replace(/<[^>]+>/g, ' '));
+      if (text && text.length > 10) results.push(`[${results.length + 1}] ${text.slice(0, 220)}`);
     }
-    
-    return `⏱️ [搜狗] 耗时: ${Date.now() - start}ms\n\n${results.join('\n\n') || '未找到有效结果'}`;
-  } catch (e: any) { 
-    return `搜狗搜索失败: ${e.message}`; 
+
+    return `⏱️ [搜狗] 耗时: ${Date.now() - start}ms | 查询词: ${q}\n\n${
+      results.join('\n\n') || '未抓取到有效结果（搜狗对无头抓取有风控，建议优先使用 bing_search）'
+    }`;
+  } catch (e: any) {
+    return `搜狗搜索失败: ${e.message}`;
   }
 }
 // ================== 2. Fetch 后端 (适用于静态/常规网页) ==================
