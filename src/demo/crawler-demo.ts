@@ -5,7 +5,7 @@
  * 这个文件是「各模块如何组装」的参考实现：
  *   createSessionContext（Cordis 上下文 + 会话服务） +
  *   runAgentLoop（循环） + DeepSeekModelClient（模型适配） +
- *   createCrawlerToolRegistry（工具注册表）
+ *   createAllToolsRegistry（工具注册表）
  *
  * 运行：pnpm demo:crawler（需要 .env 中配置 DEEPSEEK_API_KEY）
  * ============================================================================
@@ -15,7 +15,6 @@ import { runAgentLoop, type AgentLoopEvent } from '../core/agent-loop/index.js';
 import { createDeepSeekModelClient } from '../core/llm/deepseek.js';
 import { createSessionContext } from '../core/session/index.js';
 import { createAllToolsRegistry } from '../core/tools/index.js';
-import { createCrawlerToolRegistry } from '../core/tools/index.js';
 
 /** 这次演示用的用户提问 */
 const USER_PROMPT = '请帮我抓取 https://example.com 这个网页，并总结一下里面讲了什么。';
@@ -67,7 +66,7 @@ async function main(): Promise<void> {
 
   const result = await runAgentLoop(session, {
     model: createDeepSeekModelClient(),
-    tools: createCrawlerToolRegistry(),
+    tools: createAllToolsRegistry(),
     maxSteps: 6,
     onEvent: printEvent,
   });

@@ -93,7 +93,21 @@ export interface AgentLoopOptions {
   maxSteps?: number;
   /** 进度回调；回调内部抛错不会影响主循环 */
   onEvent?: (event: AgentLoopEvent) => void;
+  /**
+   * 强制联网的额外指令。默认开启，要求模型任何问题都先搜索再回答。
+   * 传空串可关闭（例如做纯聊天场景）。
+   */
+  forceSearchPrompt?: string;
 }
+
+/** 默认的强制联网指令（与 prep 里的通用规则不冲突：这里是场景约束） */
+export const DEFAULT_FORCE_SEARCH_PROMPT =
+  '## 本场景强制约束\n' +
+  '你是一个联网搜索助手，自身没有可靠的实时知识。\n' +
+  '1. 任何涉及事实、时间、人物、价格、版本、新闻的问题，必须先调用 search_web 工具；\n' +
+  '2. 拿到搜索结果后，如果有具体网页值得深入，调用 webfetch 或 deep_crawler 读取正文；\n' +
+  '3. 只有搜索结果确实为空、且你明确说明了「未能检索到」，才允许凭常识回答；\n' +
+  '4. 回答里请标注信息来源（标题或 URL），不要编造未出现在结果中的链接与数据。';
 
 /** 把 unknown 类型的异常转成可读字符串 */
 function toErrorMessage(error: unknown): string {
@@ -137,7 +151,13 @@ export async function runAgentLoop(
   session: SessionSurface,
   options: AgentLoopOptions,
 ): Promise<AgentLoopResult> {
-  const { model, tools, maxSteps = DEFAULT_MAX_STEPS, onEvent } = options;
+  const {
+    model,
+    tools,
+    maxSteps = DEFAULT_MAX_STEPS,
+    onEvent,
+    forceSearchPrompt = DEFAULT_FORCE_SEARCH_PROMPT,
+  } = options;
 
   if (!Number.isInteger(maxSteps) || maxSteps < 1) {
     throw new Error(`maxSteps 必须是大于 0 的整数，当前值：${maxSteps}`);
@@ -161,18 +181,16 @@ export async function runAgentLoop(
 
     let reply: ModelReply;
     try {
-      const prepared = prepareContext(session, { tools: tools?.definitions });
-      
-      const forcePrompt = "【系统绝对指令】你是一个没有任何内置知识的搜索机器人。遇到任何问题，你必须先调用 bing_search 工具搜索。如果搜索失败，必须调用 sogou_search。严禁凭记忆直接回答！";
-      if (prepared.messages.length > 0 && prepared.messages[0].role === 'system') {
-          prepared.messages[0].content += `\n\n${forcePrompt}`;
-      } else {
-          prepared.messages.unshift({ role: 'system', content: forcePrompt });
-      }
+      const prepared = prepareContext(session, {
+        tools: tools?.definitions,
+        extraInstructions: forceSearchPrompt || undefined,
+      });
+
+      // prepareContext 已保证第 0 条是 system；这里不再手工拼接，避免重复注入
 
       session.setStatus('thinking');
       reply = await model.chat({
-        model: "deepseek-chat",
+        model: session.config.model,
         messages: prepared.messages,
         tools: tools?.definitions ?? [],
       });
