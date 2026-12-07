@@ -38,8 +38,8 @@ export const DEFAULT_SESSION_PROMPT =
 /** 默认保留的历史消息条数（不含 system 消息） */
 export const DEFAULT_MAX_HISTORY_MESSAGES = 30;
 
-/** 默认模型名 */
-export const DEFAULT_MODEL = 'deepseek-chat';
+/** 默认模型名（联网搜索工具仅支持 deepseek-flash，默认与之对齐） */
+export const DEFAULT_MODEL = 'deepseek-flash';
 
 /** 历史窗口允许的最小长度，太小会导致工具调用链被截断 */
 const MIN_HISTORY_MESSAGES = 2;

@@ -15,8 +15,8 @@ import { createSessionContext } from '../core/session/context.js';
 import { closeBrowser } from '../core/tools/websearch.js';
 import type { Context } from '@deepseek-ai/cordis';
 
-/** 模型名可通过环境变量覆盖 */
-const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-chat';
+/** 模型名可通过环境变量覆盖（联网搜索工具仅支持 deepseek-flash） */
+const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-flash';
 
 /** 历史记录条目 */
 type Line = {

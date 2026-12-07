@@ -19,8 +19,8 @@ function requireString(args: Record<string, unknown>, key: string): string {
 /**
  * 创建全部工具（定义 + 执行器）。
  *
- * 注意：搜索只有一个入口 `search_web`，改供应商只改环境变量，
- * 不再让模型在 bing_search / sogou_search 之间做选择。
+ * 注意：搜索只有一个入口 `search_web`，底层固定走 DeepSeek 自带联网搜索，
+ * 不再让模型在多个搜索供应商之间做选择。
  */
 export function createAllToolsRegistry(): ToolRegistry {
   const definitions: ToolDefinition[] = [
